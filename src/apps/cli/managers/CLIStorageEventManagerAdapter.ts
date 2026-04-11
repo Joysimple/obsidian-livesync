@@ -138,8 +138,9 @@ class CLIWatchAdapter implements IStorageEventWatchAdapter {
             ignored,
             ignoreInitial: true,
             persistent: true,
+            alwaysStat: true,
             awaitWriteFinish: {
-                stabilityThreshold: 500,
+                stabilityThreshold: 1000,
                 pollInterval: 100,
             },
         });

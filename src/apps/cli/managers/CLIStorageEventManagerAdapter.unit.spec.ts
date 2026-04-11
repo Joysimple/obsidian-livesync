@@ -1,4 +1,4 @@
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import type { IStorageEventWatchHandlers } from "@lib/managers/adapters";
 import type { NodeFile } from "../adapters/NodeTypes";
 
@@ -18,7 +18,15 @@ vi.mock("chokidar", () => ({
     watch: vi.fn(() => mockWatcher),
 }));
 
+vi.mock("fs/promises", () => ({
+    stat: vi.fn(),
+    writeFile: vi.fn(),
+    readFile: vi.fn(),
+}));
+
 import * as chokidar from "chokidar";
+import * as fs from "fs/promises";
+import * as path from "path";
 import { CLIStorageEventManagerAdapter } from "./CLIStorageEventManagerAdapter";
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -37,11 +45,16 @@ function makeHandlers(): IStorageEventWatchHandlers {
 describe("CLIStorageEventManagerAdapter", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.useFakeTimers();
         // Restore the default once() behaviour (ready fires synchronously).
         mockWatcher.once.mockImplementation((event: string, cb: () => void) => {
             if (event === "ready") cb();
             return mockWatcher;
         });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
     });
 
     it("beginWatch is no-op when watchEnabled=false", async () => {
@@ -66,7 +79,7 @@ describe("CLIStorageEventManagerAdapter", () => {
         );
     });
 
-    it("add event produces NodeFile with correct relative path via onCreate", async () => {
+    it("add event produces NodeFile with correct stats", async () => {
         const basePath = "/vault/base";
         const adapter = new CLIStorageEventManagerAdapter(basePath, undefined, true);
         const handlers = makeHandlers();
@@ -76,15 +89,33 @@ describe("CLIStorageEventManagerAdapter", () => {
         // Find the callback registered for the "add" event.
         const addCall = mockWatcher.on.mock.calls.find(([event]) => event === "add");
         expect(addCall).toBeDefined();
-        const addCallback = addCall![1] as (filePath: string, stats: any) => void;
+        const addCallback = addCall![1] as (filePath: string, stats: any) => Promise<void>;
 
-        const fakeStats = { ctimeMs: 1000, mtimeMs: 2000, size: 42 };
-        addCallback(`${basePath}/subdir/note.md`, fakeStats);
+        const fakeStats = { isFile: () => true, ctimeMs: 1000, mtimeMs: 3000, size: 100 };
+        await addCallback(`${basePath}/subdir/note.md`, fakeStats);
 
         expect(handlers.onCreate).toHaveBeenCalledTimes(1);
         const created = (handlers.onCreate as ReturnType<typeof vi.fn>).mock.calls[0][0] as NodeFile;
         expect(created.path).toBe("subdir/note.md");
-        expect(created.stat?.size).toBe(42);
+        expect(created.stat?.size).toBe(100);
+    });
+
+    it("change event produces NodeFile with correct stats", async () => {
+        const basePath = "/vault/base";
+        const adapter = new CLIStorageEventManagerAdapter(basePath, undefined, true);
+        const handlers = makeHandlers();
+
+        await adapter.watch.beginWatch(handlers);
+
+        const changeCall = mockWatcher.on.mock.calls.find(([event]) => event === "change");
+        const changeCallback = changeCall![1] as (filePath: string, stats: any) => Promise<void>;
+
+        const fakeStats = { isFile: () => true, ctimeMs: 1000, mtimeMs: 4000, size: 200 };
+        await changeCallback(`${basePath}/subdir/note.md`, fakeStats);
+
+        expect(handlers.onChange).toHaveBeenCalledTimes(1);
+        const changed = (handlers.onChange as ReturnType<typeof vi.fn>).mock.calls[0][0] as NodeFile;
+        expect(changed.stat?.size).toBe(200);
     });
 
     it("close() calls watcher.close()", async () => {
