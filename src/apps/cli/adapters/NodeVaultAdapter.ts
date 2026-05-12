@@ -15,7 +15,15 @@ export class NodeVaultAdapter implements IVaultAdapter<NodeFile> {
     }
 
     async read(file: NodeFile): Promise<string> {
-        return await fs.readFile(this.resolvePath(file.path), "utf-8");
+        const fullPath = this.resolvePath(file.path);
+        const content = await fs.readFile(fullPath, "utf-8");
+        const actualSize = Buffer.byteLength(content, "utf-8");
+        
+        if (file.stat.size !== actualSize) {
+            console.log(`[VaultAdapter] Metadata size corrected for ${file.path}: ${file.stat.size} -> ${actualSize}`);
+            file.stat.size = actualSize;
+        }
+        return content;
     }
 
     async cachedRead(file: NodeFile): Promise<string> {
@@ -25,7 +33,14 @@ export class NodeVaultAdapter implements IVaultAdapter<NodeFile> {
 
     async readBinary(file: NodeFile): Promise<ArrayBuffer> {
         const buffer = await fs.readFile(this.resolvePath(file.path));
-        return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
+        
+        if (file.stat.size !== buffer.length) {
+            console.log(`[VaultAdapter] Metadata size corrected (binary) for ${file.path}: ${file.stat.size} -> ${buffer.length}`);
+            file.stat.size = buffer.length;
+        }
+
+        // Explicitly slice the underlying buffer to get a fresh ArrayBuffer of exact size
+        return buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
     }
 
     async modify(file: NodeFile, data: string, options?: UXDataWriteOptions): Promise<void> {
